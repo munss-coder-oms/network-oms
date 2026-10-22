@@ -1,0 +1,15 @@
+{
+	"nodes":[
+		{"id":"n001","type":"file","file":"vault/10-Topics/개인-법률-도우미.md","x":-480,"y":120,"width":340,"height":92,"color":"6"},
+		{"id":"n003","type":"file","file":"vault/20-Notes/개인-법률-도우미/경험이-없으면-섣불리-알아보다-돌이킬-수-없는-비용이-생기거나-당할-수-있어-사전-방어가-필요하다.md","x":960,"y":0,"width":340,"height":92,"color":"4"},
+		{"id":"n004","type":"file","file":"vault/20-Notes/개인-법률-도우미/법령-데이터에-연결된-도구와-AI-덕분에-법-접근이-쉬워졌다.md","x":960,"y":120,"width":340,"height":92,"color":"4"},
+		{"id":"n005","type":"file","file":"vault/30-Questions/개인-법률-도우미/어느-시점부터는-혼자-판단하지-말고-변호사에게-넘겨야-하나.md","x":960,"y":240,"width":340,"height":92,"color":"2"},
+		{"id":"n002","type":"file","file":"vault/20-Notes/개인-법률-도우미/변호사-선임-전에-AI에게-내-상황을-설명하면-적용되는-법과-대응-방법을-먼저-알-수-있어야-한다.md","x":480,"y":120,"width":340,"height":92,"color":"4"}
+	],
+	"edges":[
+		{"id":"e-n002-n003","fromNode":"n002","fromSide":"right","toNode":"n003","toSide":"left"},
+		{"id":"e-n002-n004","fromNode":"n002","fromSide":"right","toNode":"n004","toSide":"left"},
+		{"id":"e-n002-n005","fromNode":"n002","fromSide":"right","toNode":"n005","toSide":"left"},
+		{"id":"e-n001-n002","fromNode":"n001","fromSide":"right","toNode":"n002","toSide":"left"}
+	]
+}

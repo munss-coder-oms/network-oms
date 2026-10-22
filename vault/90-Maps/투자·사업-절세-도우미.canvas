@@ -1,0 +1,17 @@
+{
+	"nodes":[
+		{"id":"n001","type":"file","file":"vault/10-Topics/투자·사업-절세-도우미.md","x":-480,"y":120,"width":340,"height":92,"color":"6"},
+		{"id":"n004","type":"file","file":"vault/30-Questions/투자·사업-절세-도우미/바뀐-세법을-어디서-받아-반영하나.md","x":1440,"y":0,"width":340,"height":92,"color":"2"},
+		{"id":"n003","type":"file","file":"vault/20-Notes/투자·사업-절세-도우미/공식적으로-바뀐-세법은-바로-반영돼야-한다.md","x":960,"y":0,"width":340,"height":92,"color":"4"},
+		{"id":"n005","type":"file","file":"vault/20-Notes/투자·사업-절세-도우미/사업이-커져-법인이-되면-세금을-줄일-방법을-다시-찾아야-한다.md","x":960,"y":120,"width":340,"height":92,"color":"4"},
+		{"id":"n006","type":"file","file":"vault/20-Notes/투자·사업-절세-도우미/자동매매로-실제-자산을-운용하므로-수익에-따른-세금과-유리한-매도-시기를-미리-계산해야-한다.md","x":960,"y":240,"width":340,"height":92,"color":"4"},
+		{"id":"n002","type":"file","file":"vault/20-Notes/투자·사업-절세-도우미/합법적인-범위에서-내-상황에-맞게-세금을-덜-내는-방법을-찾아주는-시스템이-필요하다.md","x":480,"y":120,"width":340,"height":92,"color":"4"}
+	],
+	"edges":[
+		{"id":"e-n003-n004","fromNode":"n003","fromSide":"right","toNode":"n004","toSide":"left"},
+		{"id":"e-n002-n003","fromNode":"n002","fromSide":"right","toNode":"n003","toSide":"left"},
+		{"id":"e-n002-n005","fromNode":"n002","fromSide":"right","toNode":"n005","toSide":"left"},
+		{"id":"e-n002-n006","fromNode":"n002","fromSide":"right","toNode":"n006","toSide":"left"},
+		{"id":"e-n001-n002","fromNode":"n001","fromSide":"right","toNode":"n002","toSide":"left"}
+	]
+}
