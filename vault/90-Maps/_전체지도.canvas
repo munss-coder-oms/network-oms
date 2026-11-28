@@ -6,7 +6,8 @@
 		{"id":"t1","type":"file","file":"vault/10-Topics/생각-정리-시스템.md","x":0,"y":120,"width":340,"height":92,"color":"5"},
 		{"id":"t1-c","type":"text","text":"노트 10개","x":480,"y":120,"width":160,"height":60,"color":"3"},
 		{"id":"t2","type":"file","file":"vault/10-Topics/투자·사업-절세-도우미.md","x":0,"y":240,"width":340,"height":92,"color":"5"},
-		{"id":"t2-c","type":"text","text":"노트 5개","x":480,"y":240,"width":160,"height":60,"color":"3"}
+		{"id":"t2-c","type":"text","text":"노트 5개","x":480,"y":240,"width":160,"height":60,"color":"3"},
+		{"id":"ideas","type":"text","text":"## 🧪 [[_시도해볼것.canvas|시도해볼 것]]\n\n0개 · 남은 것 0개","x":0,"y":360,"width":340,"height":92,"color":"1"}
 	],
 	"edges":[
 		{"id":"e-root-t0","fromNode":"root","fromSide":"right","toNode":"t0","toSide":"left"},
@@ -14,6 +15,7 @@
 		{"id":"e-root-t1","fromNode":"root","fromSide":"right","toNode":"t1","toSide":"left"},
 		{"id":"e-t1-c","fromNode":"t1","fromSide":"right","toNode":"t1-c","toSide":"left"},
 		{"id":"e-root-t2","fromNode":"root","fromSide":"right","toNode":"t2","toSide":"left"},
-		{"id":"e-t2-c","fromNode":"t2","fromSide":"right","toNode":"t2-c","toSide":"left"}
+		{"id":"e-t2-c","fromNode":"t2","fromSide":"right","toNode":"t2-c","toSide":"left"},
+		{"id":"e-root-ideas","fromNode":"root","fromSide":"right","toNode":"ideas","toSide":"left"}
 	]
 }

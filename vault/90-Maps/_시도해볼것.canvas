@@ -1,0 +1,15 @@
+{
+	"nodes":[
+		{"id":"root","type":"text","text":"# 🧪 시도해볼 것\n\n해보고 싶은 콘텐츠와 아이디어","x":-480,"y":222,"width":340,"height":132,"color":"1"},
+		{"id":"s-want","type":"text","text":"## 해보고 싶음\n\n0개","x":0,"y":0,"width":220,"height":92,"color":"1"},
+		{"id":"s-trying","type":"text","text":"## 해보는 중\n\n0개","x":0,"y":148,"width":220,"height":92,"color":"3"},
+		{"id":"s-done","type":"text","text":"## 해봄\n\n0개","x":0,"y":296,"width":220,"height":92,"color":"4"},
+		{"id":"s-dropped","type":"text","text":"## 접음\n\n0개","x":0,"y":444,"width":220,"height":92}
+	],
+	"edges":[
+		{"id":"e-root-s-want","fromNode":"root","fromSide":"right","toNode":"s-want","toSide":"left"},
+		{"id":"e-root-s-trying","fromNode":"root","fromSide":"right","toNode":"s-trying","toSide":"left"},
+		{"id":"e-root-s-done","fromNode":"root","fromSide":"right","toNode":"s-done","toSide":"left"},
+		{"id":"e-root-s-dropped","fromNode":"root","fromSide":"right","toNode":"s-dropped","toSide":"left"}
+	]
+}
