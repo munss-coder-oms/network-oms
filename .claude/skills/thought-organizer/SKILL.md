@@ -191,6 +191,35 @@ git add vault/ && git commit -m "생각 정리: <주제> (<세션 ID>)" && git p
 3. `npm run vault:build` → `check` 초록 → vault/ 만 main 에 커밋·푸시.
 4. 한 줄로 보고한다: 어느 주제에 들어갔는지, 새 주제였는지.
 
+### 시도해볼 것 (콘텐츠·아이디어)
+
+사용자가 **"이거 해보고 싶어"**, "언젠가 만들어볼 콘텐츠", "시도해볼 아이디어" 처럼 *주장*이 아니라 *해볼 일*을 말할 때. 원자 노트(서술형 주장)와 섞지 않고 `50-Ideas/` 에 따로 쌓는다.
+
+1. 한두 줄로 되비춘다. 제목, 종류(콘텐츠/아이디어), 붙일 주제(있으면)를 같이 보여준다: `"법률 상식 숏폼을 만들어 본다" → 콘텐츠 · 개인 법률 도우미 (기존). 이대로 적을까요?`
+   - 제목은 "무엇을 해본다" 꼴로 짓는다. 나쁨: `숏폼` / 좋음: `법률 상식 숏폼을 만들어 본다`
+   - 만들어 내보일 것(영상·글·채널 등)은 `content`, 그 밖에 해볼 일·실험은 `idea`.
+   - 주제는 선택이다. 기존 주제와 분명히 닿을 때만 붙인다. 해볼 것 하나 때문에 새 주제를 만들지 않는다.
+2. 확인되면 기록한다.
+
+```bash
+node tools/vault.mjs capture --type idea --kind content \
+  --title "법률 상식 숏폼을 만들어 본다" [--topic "개인 법률 도우미"] \
+  --summary "한 문장" --text-file "$SCRATCH/원문.md"
+```
+
+3. 진행이 바뀌면 단계를 옮긴다. 파일은 옮기지 않고 `stage` 만 바뀌며 `## 진행 기록` 에 한 줄 남는다.
+
+```bash
+node tools/vault.mjs stage --title "법률 상식 숏폼을 만들어 본다" --to trying --note "첫 편 대본 씀"
+# want 해보고 싶음 → trying 해보는 중 → done 해봄 / dropped 접음
+```
+
+4. `npm run vault:build` → `check` 초록 → vault/ 만 main 에 커밋·푸시. 한 줄로 보고한다.
+
+인터뷰 세션 도중에 "해보고 싶다" 가 나오면 원자 노트로 만들지 말고 4단계 트리에 `(시도) 제목` 으로 따로 표시해 같이 확인받은 뒤 `--type idea` 로 기록한다.
+
+"뭐 해보고 싶다고 했었지?" → `node tools/vault.mjs list --type idea`. 대시보드의 "🧪 시도해볼 것" 섹션과 `90-Maps/_시도해볼것.canvas` 에도 단계별로 모인다.
+
 ### 프로젝트로 꺼내 쓰기
 
 사용자가 어떤 아이디어로 **프로젝트를 시작하려 할 때**:
@@ -208,6 +237,7 @@ node tools/vault.mjs export --topic "코인 자동매매" --out "$SCRATCH/코인
 - "내가 X에 대해 뭐라고 했었지?" → `node tools/vault.mjs list --topic "X"` 후 관련 노트를 읽어 답한다. 주제가 아니라 키워드면 `node tools/vault.mjs search --q "X"`.
 - "지도 보여줘" → `90-Maps/` 의 해당 `.canvas` 경로를 알려준다.
 - "열린 질문 뭐 있어?" → `node tools/vault.mjs list --type question`
+- "해보고 싶은 거 뭐 있어?" → `node tools/vault.mjs list --type idea`
 
 기존 생각을 **수정**할 때는 새 노트를 만들지 말고 기존 노트를 고친다. 단, 생각이 바뀐 경우에는 원래 노트에 `## 갱신 이력` 을 남기고 `status` 를 올린다 — 왜 바뀌었는지가 나중에 가장 중요한 정보다.
 
