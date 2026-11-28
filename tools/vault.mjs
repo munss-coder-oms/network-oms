@@ -14,6 +14,8 @@
  *   node tools/vault.mjs list [--topic "주제"] [--type note]
  *   node tools/vault.mjs capture --title "서술문" [--topic "주제"] [--text "원문"]
  *   node tools/vault.mjs topics | match --text "..." | search --q "..." | export --topic "주제"
+ *   node tools/vault.mjs capture --type idea --title "해볼 것" [--kind content|idea] [--topic "주제"]
+ *   node tools/vault.mjs stage --title "해볼 것" --to trying|done|dropped|want [--note "메모"]
  *
  * 의존성 없음 (Node 20+ 표준 라이브러리만 사용).
  */
@@ -30,7 +32,22 @@ const TYPES = {
   note: { dir: '20-Notes', label: '원자노트', canvasColor: '4' },
   question: { dir: '30-Questions', label: '열린질문', canvasColor: '2' },
   inbox: { dir: '00-Inbox', label: '미분류', canvasColor: '3' },
+  idea: { dir: '50-Ideas', label: '시도해볼것', canvasColor: '1' },
 };
+
+/**
+ * 시도해볼 것(idea) 전용 필드.
+ * stage 는 "얼마나 해봤나", kind 는 "만들 콘텐츠인가, 해볼 아이디어인가".
+ * status(생각이 얼마나 익었나)와는 따로 간다.
+ */
+const STAGES = {
+  want: '해보고 싶음',
+  trying: '해보는 중',
+  done: '해봄',
+  dropped: '접음',
+};
+const KINDS = { content: '콘텐츠', idea: '아이디어' };
+const IDEAS_CANVAS = '_시도해볼것.canvas';
 
 const STATUSES = ['seed', 'growing', 'stable', 'parked'];
 const CONFIDENCES = ['low', 'mid', 'high'];
@@ -293,14 +310,16 @@ function cmdNew(vaultDir, args) {
     id: now.id,
     created: now.datetime,
     updated: now.datetime,
-    status,
-    confidence,
+    // 시도해볼 것은 status/confidence 대신 stage/kind 를 쓴다.
+    status: type === 'idea' ? undefined : status,
+    confidence: type === 'idea' ? undefined : confidence,
     parents,
     aliases: type === 'topic' ? splitList(args.alias) : [],
     tags,
     session: args.session && args.session !== true ? String(args.session) : '',
     notion: args.notion && args.notion !== true ? String(args.notion) : '',
     summary: args.summary && args.summary !== true ? String(args.summary) : '',
+    ...(type === 'idea' ? ideaFields(args) : {}),
   };
 
   let body = '';
@@ -316,7 +335,40 @@ function cmdNew(vaultDir, args) {
   process.stdout.write(`${path.relative(process.cwd(), file)}\n`);
 }
 
+function ideaFields(args) {
+  const kind = args.kind && args.kind !== true ? String(args.kind) : 'idea';
+  if (!KINDS[kind]) fail(`--kind 는 ${Object.keys(KINDS).join('|')} 중 하나여야 합니다.`);
+  const stage = args.stage && args.stage !== true ? String(args.stage) : 'want';
+  if (!STAGES[stage]) fail(`--stage 는 ${Object.keys(STAGES).join('|')} 중 하나여야 합니다.`);
+  return { kind, stage };
+}
+
+function ideaBody(data, text) {
+  const head = [`# ${data.title}`, ''];
+  head.push(`- 종류: ${KINDS[data.kind] || data.kind} · 단계: ${STAGES[data.stage] || data.stage}`);
+  if (data.topic) head.push(`- 주제: [[${data.topic}]]`);
+  head.push('');
+  const lead = data.summary ? [data.summary, ''] : [];
+  const tail = text === undefined
+    ? []
+    : ['## 말한 그대로', '', text ? text.split('\n').map((l) => `> ${l}`.trimEnd()).join('\n') : '> (원문 없음)', ''];
+  return [
+    ...head,
+    '## 무엇을 해보나',
+    '',
+    ...lead,
+    '## 왜 해보고 싶나',
+    '',
+    '## 첫 걸음',
+    '',
+    '## 진행 기록',
+    '',
+    ...tail,
+  ].join('\n');
+}
+
 function defaultBody(type, data) {
+  if (type === 'idea') return ideaBody(data);
   const parentLinks = data.parents.length
     ? data.parents.map((p) => `[[${p}]]`).join(' · ')
     : '(없음)';
@@ -570,7 +622,82 @@ function overviewCanvas(notes, prefix) {
     });
     edges.push({ id: `e-${id}-c`, fromNode: id, fromSide: 'right', toNode: `${id}-c`, toSide: 'left' });
   });
+  const ideas = notes.filter((n) => n.type === 'idea');
+  const open = ideas.filter((n) => ['want', 'trying'].includes(n.data.stage || 'want')).length;
+  nodes.push({
+    id: 'ideas',
+    type: 'text',
+    text: `## 🧪 [[${IDEAS_CANVAS}|시도해볼 것]]\n\n${ideas.length}개 · 남은 것 ${open}개`,
+    x: 0,
+    y: topics.length * (NODE_H + Y_GAP),
+    width: NODE_W,
+    height: NODE_H,
+    color: '1',
+  });
+  edges.push({ id: 'e-root-ideas', fromNode: 'root', fromSide: 'right', toNode: 'ideas', toSide: 'left' });
   return { nodes, edges };
+}
+
+/** 시도해볼 것 지도: 단계별 가지에 아이디어를 매단다. 주제가 있으면 노드 옆에 적는다. */
+function ideasCanvas(notes, prefix) {
+  const ideas = notes
+    .filter((n) => n.type === 'idea')
+    .sort((a, b) => String(a.data.created || '').localeCompare(String(b.data.created || '')));
+  const nodes = [];
+  const edges = [];
+  // dropped 는 색 없음(회색). Obsidian 캔버스 색은 '1'~'6' 만 있다.
+  const stageColors = { want: '1', trying: '3', done: '4', dropped: undefined };
+  let cursorY = 0;
+  const placedStages = [];
+  for (const [stage, label] of Object.entries(STAGES)) {
+    const group = ideas.filter((n) => (n.data.stage || 'want') === stage);
+    const id = `s-${stage}`;
+    const start = cursorY;
+    group.forEach((idea, i) => {
+      const nid = `i-${stage}-${i}`;
+      nodes.push({
+        id: nid,
+        type: 'file',
+        file: `${prefix}${idea.rel}`,
+        x: NODE_W + X_GAP,
+        y: cursorY,
+        width: NODE_W,
+        height: NODE_H,
+        color: stageColors[stage],
+      });
+      edges.push({ id: `e-${id}-${nid}`, fromNode: id, fromSide: 'right', toNode: nid, toSide: 'left' });
+      cursorY += NODE_H + Y_GAP;
+    });
+    if (group.length === 0) cursorY += NODE_H + Y_GAP;
+    const y = Math.round((start + cursorY - (NODE_H + Y_GAP)) / 2);
+    nodes.push({
+      id,
+      type: 'text',
+      text: `## ${label}\n\n${group.length}개`,
+      x: 0,
+      y,
+      width: 220,
+      height: NODE_H,
+      color: stageColors[stage],
+    });
+    placedStages.push({ id, y });
+    cursorY += Y_GAP;
+  }
+  const rootY = Math.round((placedStages[0].y + placedStages[placedStages.length - 1].y) / 2);
+  nodes.unshift({
+    id: 'root',
+    type: 'text',
+    text: '# 🧪 시도해볼 것\n\n해보고 싶은 콘텐츠와 아이디어',
+    x: -(NODE_W + X_GAP),
+    y: rootY,
+    width: NODE_W,
+    height: NODE_H + 40,
+    color: '1',
+  });
+  const rootEdges = placedStages.map((st) => ({
+    id: `e-root-${st.id}`, fromNode: 'root', fromSide: 'right', toNode: st.id, toSide: 'left',
+  }));
+  return { nodes, edges: [...rootEdges, ...edges] };
 }
 
 /**
@@ -626,6 +753,12 @@ function cmdCanvas(vaultDir, args) {
     : [...new Set(notes.filter((n) => n.topic).map((n) => n.topic))].sort();
 
   const written = [];
+  if (!only) {
+    const file = path.join(mapsDir, IDEAS_CANVAS);
+    const canvas = ideasCanvas(notes, prefix);
+    writeCanvas(file, canvas);
+    written.push(`${path.relative(process.cwd(), file)} (시도해볼 것 ${notes.filter((n) => n.type === 'idea').length})`);
+  }
   for (const topic of topics) {
     const canvas = canvasForTopic(notes, topic, prefix);
     const file = path.join(mapsDir, `${slugify(topic)}.canvas`);
@@ -661,7 +794,7 @@ function cmdIndex(vaultDir) {
     '',
     '> `node tools/vault.mjs index` 로 자동 생성됩니다. 직접 고치지 마세요.',
     '',
-    `- 주제 ${topics.length}개 · 노트 ${notes.filter((n) => n.type === 'note').length}개 · 열린 질문 ${questions.length}개 · 세션 ${notes.filter((n) => n.type === 'session').length}개`,
+    `- 주제 ${topics.length}개 · 노트 ${notes.filter((n) => n.type === 'note').length}개 · 열린 질문 ${questions.length}개 · 시도해볼 것 ${notes.filter((n) => n.type === 'idea').length}개 · 세션 ${notes.filter((n) => n.type === 'session').length}개`,
     '',
     '## 전체 지도',
     '',
@@ -672,10 +805,31 @@ function cmdIndex(vaultDir) {
   ];
 
   for (const topic of topics) {
-    const inTopic = notes.filter((n) => n.topic === topic && n.type !== 'topic');
+    const inTopic = notes.filter((n) => n.topic === topic && n.type !== 'topic' && n.type !== 'idea');
     const seeds = inTopic.filter((n) => n.data.status === 'seed').length;
-    lines.push(`- [[${topic}]] — 노트 ${inTopic.length}개 (씨앗 ${seeds}개) · [[${slugify(topic)}.canvas|지도]]`);
+    const tries = notes.filter((n) => n.topic === topic && n.type === 'idea').length;
+    const trySuffix = tries ? ` · 시도해볼 것 ${tries}개` : '';
+    lines.push(`- [[${topic}]] — 노트 ${inTopic.length}개 (씨앗 ${seeds}개)${trySuffix} · [[${slugify(topic)}.canvas|지도]]`);
   }
+
+  const ideas = notes
+    .filter((n) => n.type === 'idea')
+    .sort((a, b) => String(b.data.created || '').localeCompare(String(a.data.created || '')));
+  lines.push('', '## 🧪 시도해볼 것', '');
+  lines.push(`> 해보고 싶은 콘텐츠·아이디어. \`50-Ideas/\` · [[${IDEAS_CANVAS}|지도]]`, '');
+  for (const stage of ['trying', 'want']) {
+    const group = ideas.filter((n) => (n.data.stage || 'want') === stage);
+    lines.push(`### ${STAGES[stage]} (${group.length})`, '');
+    if (group.length === 0) lines.push('- (없음)');
+    for (const n of group) {
+      const kind = KINDS[n.data.kind] || '아이디어';
+      const where = n.topic ? ` · ${n.topic}` : '';
+      lines.push(`- [[${n.title}]] — ${kind}${where}`);
+    }
+    lines.push('');
+  }
+  const closed = ideas.filter((n) => ['done', 'dropped'].includes(n.data.stage)).length;
+  lines.push(`- 해봄·접음 ${closed}개는 지도에서 봅니다.`);
 
   const inbox = notes.filter((n) => n.type === 'inbox');
   if (inbox.length) {
@@ -715,6 +869,10 @@ function cmdCheck(vaultDir) {
     if (!note.data.type) problems.push(`${note.rel}: type 없음`);
     if (note.data.status && !STATUSES.includes(note.data.status)) {
       problems.push(`${note.rel}: 알 수 없는 status "${note.data.status}"`);
+    }
+    if (note.type === 'idea') {
+      if (!STAGES[note.data.stage]) problems.push(`${note.rel}: 알 수 없는 stage "${note.data.stage ?? ''}"`);
+      if (!KINDS[note.data.kind]) problems.push(`${note.rel}: 알 수 없는 kind "${note.data.kind ?? ''}"`);
     }
     for (const parent of note.parents) {
       if (!titles.has(parent)) problems.push(`${note.rel}: 존재하지 않는 상위 노트 "${parent}"`);
@@ -881,11 +1039,13 @@ function cmdCapture(vaultDir, args) {
   if (!title) fail('--title 은 필수입니다. 서술문으로 짓습니다.');
   const text = readTextArg(args);
   const type = args.type && args.type !== true ? String(args.type) : 'note';
-  if (!['note', 'question'].includes(type)) fail('capture 의 --type 은 note|question 만 됩니다.');
+  if (!['note', 'question', 'idea'].includes(type)) fail('capture 의 --type 은 note|question|idea 만 됩니다.');
 
   const notes = loadNotes(vaultDir);
   const now = stamp();
   const requested = args.topic && args.topic !== true ? String(args.topic) : '';
+
+  if (type === 'idea') return captureIdea(vaultDir, args, notes, now, title, text, requested);
 
   // 주제를 못 정했으면 미분류함으로. 나중에 옮긴다.
   if (!requested) {
@@ -952,6 +1112,57 @@ function cmdCapture(vaultDir, args) {
   process.stdout.write(`노트: ${path.relative(process.cwd(), file)}\n`);
 }
 
+/**
+ * 시도해볼 것은 주제가 없어도 된다. 주제를 주면 기존 주제에만 붙인다
+ * (해보고 싶은 것 하나로 새 주제를 만들지 않는다).
+ */
+function captureIdea(vaultDir, args, notes, now, title, text, requested) {
+  let hub = null;
+  if (requested) {
+    hub = resolveTopic(notes, requested);
+    if (!hub) fail(`주제를 찾을 수 없습니다: ${requested}. 시도해볼 것은 기존 주제에만 붙입니다. --topic 을 빼면 주제 없이 기록됩니다.`);
+  }
+  const file = targetPath(vaultDir, 'idea', '', title);
+  if (fs.existsSync(file) && !args.force) fail(`이미 존재합니다: ${file} (덮어쓰려면 --force)`);
+  const data = {
+    title, type: 'idea', topic: hub ? hub.title : '', id: now.id,
+    created: now.datetime, updated: now.datetime,
+    ...ideaFields(args),
+    tags: splitList(args.tags),
+    session: args.session && args.session !== true ? String(args.session) : '',
+    summary: args.summary && args.summary !== true ? String(args.summary) : '',
+  };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  saveNote({ file, data, body: ideaBody(data, text) });
+  if (hub && appendToSection(hub, '시도해볼 것', `- [[${title}]]`)) {
+    hub.data.updated = now.datetime;
+    saveNote(hub);
+  }
+  process.stdout.write(`시도해볼 것: ${KINDS[data.kind]} · ${STAGES[data.stage]}${hub ? ` · 주제 ${hub.title}` : ''}\n`);
+  process.stdout.write(`노트: ${path.relative(process.cwd(), file)}\n`);
+}
+
+// ------------------------------------------------------------ cmd: stage
+
+/** 시도해볼 것의 단계를 바꾸고 `## 진행 기록` 에 한 줄 남긴다. */
+function cmdStage(vaultDir, args) {
+  const title = args.title && args.title !== true ? String(args.title) : '';
+  const to = args.to && args.to !== true ? String(args.to) : '';
+  if (!title || !to) fail('--title 과 --to 가 필요합니다.');
+  if (!STAGES[to]) fail(`--to 는 ${Object.keys(STAGES).join('|')} 중 하나여야 합니다.`);
+  const idea = findByTitle(loadNotes(vaultDir).filter((n) => n.type === 'idea'), title);
+  if (!idea) fail(`시도해볼 것을 찾을 수 없습니다: ${title} (node tools/vault.mjs list --type idea)`);
+  const from = idea.data.stage || 'want';
+  const now = stamp();
+  const memo = args.note && args.note !== true ? ` — ${String(args.note)}` : '';
+  idea.data.stage = to;
+  idea.data.updated = now.datetime;
+  idea.body = idea.body.replace(/^- 종류: (.*) · 단계: .*$/m, `- 종류: $1 · 단계: ${STAGES[to]}`);
+  appendToSection(idea, '진행 기록', `- ${now.datetime} ${STAGES[from]} → ${STAGES[to]}${memo}`);
+  saveNote(idea);
+  process.stdout.write(`${idea.title}: ${STAGES[from]} → ${STAGES[to]}\n`);
+}
+
 // ----------------------------------------------------------- cmd: search
 
 function cmdSearch(vaultDir, args) {
@@ -1001,7 +1212,7 @@ function cmdExport(vaultDir, args) {
   out.push('');
 
   const members = notes.filter((n) => n.topic === hub.title && n.type !== 'topic' && n.type !== 'session');
-  for (const [label, type] of [['생각', 'note'], ['열린 질문', 'question']]) {
+  for (const [label, type] of [['생각', 'note'], ['열린 질문', 'question'], ['시도해볼 것', 'idea']]) {
     const group = members.filter((n) => n.type === type);
     if (group.length === 0) continue;
     out.push(`## ${label}`, '');
@@ -1039,13 +1250,15 @@ function fail(message) {
 function usage() {
   process.stdout.write(`vault.mjs — Obsidian 볼트 관리
 
-  capture 빠른 기록  --title "서술문" [--topic "주제"] [--text "원문" | --text-file] [--type note|question --summary --parent --tags --alias --topic-summary]
+  capture 빠른 기록  --title "서술문" [--topic "주제"] [--text "원문" | --text-file] [--type note|question|idea --summary --parent --tags --alias --topic-summary]
           주제가 있으면 거기에, 없으면 주제 허브를 만들고, --topic 을 빼면 00-Inbox 로
+          --type idea 는 50-Ideas 로 (--kind content|idea, --stage want|trying|done|dropped, 주제는 선택·기존 주제만)
+  stage   단계 변경   --title "시도해볼 것" --to want|trying|done|dropped [--note "메모"]
   topics  주제 목록   (별칭·노트 수·한 줄 정의)
   match   주제 후보   --text "..." | --text-file  (글자 겹침 점수)
   search  전문 검색   --q "키워드"
   export  주제 묶음   --topic "주제" [--out 파일]  새 프로젝트에 건넬 한 장짜리 마크다운
-  new     노트 생성   --type session|topic|note|question|inbox --title "..." [--topic --parent --alias --tags --status --confidence --summary --notion --session --body --body-file --force]
+  new     노트 생성   --type session|topic|note|question|inbox|idea --title "..." [--topic --parent --alias --tags --status --confidence --summary --notion --session --body --body-file --force]
   link    관계 추가   --from "자식" --to "부모"
   canvas  마인드맵    [--topic "주제"] [--path-prefix "vault/"]
   index   대시보드 재생성
@@ -1076,6 +1289,7 @@ function main() {
     case 'match': return cmdMatch(vaultDir, args);
     case 'search': return cmdSearch(vaultDir, args);
     case 'export': return cmdExport(vaultDir, args);
+    case 'stage': return cmdStage(vaultDir, args);
     default: return fail(`알 수 없는 명령: ${command}`);
   }
 }

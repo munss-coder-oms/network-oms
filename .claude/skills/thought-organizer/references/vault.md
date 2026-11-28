@@ -24,6 +24,29 @@ node tools/vault.mjs capture --title "서술문 제목" [--topic "주제"] [--te
 
 부수 효과: 주제 허브 노트의 `## 하위 생각`(질문이면 `## 열린 질문`) 에 `- [[제목]]` 을 덧붙인다.
 
+## 시도해볼 것 — capture --type idea / stage
+
+해보고 싶은 콘텐츠·아이디어는 원자 노트와 따로 `50-Ideas/<제목>.md` 에 쌓는다.
+
+```bash
+node tools/vault.mjs capture --type idea --title "무엇을 해본다" \
+  [--kind content|idea] [--stage want|trying|done|dropped] [--topic "기존 주제"] \
+  [--summary "한 문장"] [--text-file 원문] [--tags ...] [--session ...]
+
+node tools/vault.mjs stage --title "무엇을 해본다" --to trying [--note "메모"]
+```
+
+| 필드 | 값 | 뜻 |
+| --- | --- | --- |
+| `kind` | `content`(콘텐츠) / `idea`(아이디어, 기본) | 만들어 내보일 것인가, 해볼 일인가 |
+| `stage` | `want`(기본) / `trying` / `done` / `dropped` | 해보고 싶음 → 해보는 중 → 해봄 / 접음 |
+
+- `--topic` 은 선택이고 **기존 주제에만** 붙는다 (없는 주제면 오류). 붙이면 주제 허브의 `## 시도해볼 것` 에 링크가 걸리고 그 주제 지도에 빨간 노드로 뜬다.
+- `stage` 는 파일을 옮기지 않는다. 프론트매터 `stage` 와 본문 첫 줄 단계 표시를 바꾸고 `## 진행 기록` 에 `날짜 이전 → 다음 — 메모` 한 줄을 남긴다.
+- `canvas` 가 `90-Maps/_시도해볼것.canvas` (단계별 가지)를 같이 만들고, `index` 가 대시보드에 "🧪 시도해볼 것" (해보는 중·해보고 싶음) 섹션을 넣는다.
+- `check` 는 `stage`·`kind` 값이 틀리면 잡는다. `status`·`confidence` 는 쓰지 않는다.
+- `new --type idea` 도 되지만 주제 확인과 허브 링크는 `capture` 만 한다.
+
 ## topics / match — 주제 고르기
 
 ```bash
@@ -52,12 +75,12 @@ node tools/vault.mjs export --topic "코인 자동매매" [--out 파일]
 ## new — 노트 생성
 
 ```bash
-node tools/vault.mjs new --type <session|topic|note|question|inbox> --title "..." [옵션]
+node tools/vault.mjs new --type <session|topic|note|question|inbox|idea> --title "..." [옵션]
 ```
 
 | 옵션 | 설명 |
 | --- | --- |
-| `--type` | `note` 원자 노트 / `topic` 주제 허브 / `question` 열린 질문 / `session` 세션 원문 / `inbox` 미분류 |
+| `--type` | `note` 원자 노트 / `topic` 주제 허브 / `question` 열린 질문 / `session` 세션 원문 / `inbox` 미분류 / `idea` 시도해볼 것 (`--kind`, `--stage`) |
 | `--title` | **필수.** 서술문으로. 파일명이 된다 |
 | `--topic` | `note` · `question` 은 **필수** |
 | `--parent` | 상위 노트 제목. 여러 번 쓸 수 있음. 첫 번째가 마인드맵 간선이 된다 |
@@ -80,6 +103,7 @@ node tools/vault.mjs new --type <session|topic|note|question|inbox> --title "...
 | `question` | `30-Questions/<주제>/<제목>.md` |
 | `session` | `40-Sessions/<세션ID>-<제목>.md` |
 | `inbox` | `00-Inbox/<제목>.md` |
+| `idea` | `50-Ideas/<제목>.md` |
 
 `--topic` 은 기존 주제의 별칭이나 띄어쓰기만 다른 이름이어도 기존 주제 제목으로 맞춰진다.
 
@@ -128,7 +152,7 @@ node tools/vault.mjs canvas --topic "AI 에이전트"
 - 주제마다 `90-Maps/<주제>.canvas`
 - 전 주제 조망용 `90-Maps/_전체지도.canvas`
 - `topic` 으로 지도를 고르고, `parents[0]` 으로 트리를 세운다. 부모가 없으면 주제 허브 밑에 붙는다
-- 노드 색: 주제 보라, 원자 노트 초록, 열린 질문 주황
+- 노드 색: 주제 보라, 원자 노트 초록, 열린 질문 주황, 시도해볼 것 빨강
 - **자동 생성물이다.** 매번 덮어쓰므로 손으로 고치지 않는다
 - Obsidian 이 캔버스를 저장할 때 쓰는 서식(탭 들여쓰기, 노드·간선 한 줄씩, 끝 줄바꿈 없음)과 똑같이 쓴다. 그래서 옵시디언에서 지도를 열기만 해서는 git 변경이 생기지 않는다. 옵시디언에서 상자를 옮기면 좌표가 바뀌어 변경이 생기고, 다음 pull 이 충돌할 수 있으니 지도는 보기만 한다
 
@@ -165,6 +189,7 @@ node tools/vault.mjs list --topic "AI 에이전트"
 node tools/vault.mjs list --type question      # 열린 질문만
 node tools/vault.mjs list --type topic         # 주제 파일 목록 (요약은 topics 가 더 낫다)
 node tools/vault.mjs list --type inbox         # 미분류함
+node tools/vault.mjs list --type idea          # 시도해볼 것
 ```
 
 ## 프론트매터 스키마

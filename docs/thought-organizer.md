@@ -63,6 +63,7 @@ vault/
 ├── 20-Notes/<주제>/        # 원자 노트 — 생각 하나 = 파일 하나
 ├── 30-Questions/<주제>/    # 열린 질문
 ├── 40-Sessions/            # 세션 원문 (노션으로 링크)
+├── 50-Ideas/               # 시도해볼 콘텐츠·아이디어 (단계: 해보고 싶음 → 해보는 중 → 해봄/접음)
 ├── 90-Maps/                # .canvas 마인드맵 (자동 생성)
 └── _templates/
 ```
@@ -77,6 +78,15 @@ vault/
 - 기존 주제에 맞으면 거기에, 맞는 게 없으면 **주제를 새로 만들어** 넣습니다. 별칭이나 띄어쓰기가 달라도 같은 주제로 찾습니다.
 - 주제를 못 정하면 `00-Inbox` 로 가고 대시보드의 "미분류" 에 뜹니다.
 - 말한 원문은 노트의 "말한 그대로" 섹션에 인용으로 남습니다.
+
+## 해보고 싶은 것 적어두기
+
+**"이거 해보고 싶어: ..."**, "언젠가 만들어볼 콘텐츠" 처럼 말하면 생각(주장)과 따로 `50-Ideas/` 에 쌓입니다.
+
+- 종류는 콘텐츠(만들어 내보일 것) 또는 아이디어(해볼 일) 둘 중 하나입니다.
+- 기존 주제와 닿으면 그 주제에 붙고, 아니면 주제 없이 둡니다.
+- "시작했어", "해봤어", "접을래" 라고 하면 단계가 바뀌고 진행 기록에 한 줄 남습니다.
+- 대시보드의 "🧪 시도해볼 것" 과 `90-Maps/_시도해볼것.canvas` 에서 단계별로 봅니다.
 
 ## 아이디어를 프로젝트로 꺼내기
 
@@ -93,6 +103,9 @@ npm run vault -- export --topic "주제" --out 묶음.md
 npm run vault -- new --type note --topic "주제" --title "제목" --parent "상위 노트"
 npm run vault -- link --from "자식" --to "부모"
 npm run vault -- list --type question     # 열린 질문 모아보기
+npm run vault -- capture --type idea --kind content --title "무엇을 해본다"   # 시도해볼 것
+npm run vault -- stage --title "무엇을 해본다" --to trying                   # 단계 변경
+npm run vault -- list --type idea         # 시도해볼 것 모아보기
 npm run vault:build                       # 지도 + 대시보드 재생성 + 검증
 ```
 
