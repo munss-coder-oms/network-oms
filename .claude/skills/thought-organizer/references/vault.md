@@ -47,6 +47,34 @@ node tools/vault.mjs stage --title "무엇을 해본다" --to trying [--note "�
 - `check` 는 `stage`·`kind` 값이 틀리면 잡는다. `status`·`confidence` 는 쓰지 않는다.
 - `new --type idea` 도 되지만 주제 확인과 허브 링크는 `capture` 만 한다.
 
+## journal — 무의식 기록 (일간·주간)
+
+```bash
+node tools/vault.mjs journal daily --date YYYY-MM-DD [--energy 1~5] \
+  [--dump "줄1\n줄2" | --dump-file 파일] \
+  [--trigger "…"] [--attention "…"] [--censor "…"] [--fact "…"] [--interp "…"] [--action "…"] \
+  [--body-file 파일] [--force] [--tags …] [--session …]
+
+node tools/vault.mjs journal weekly [--week 2026-W51 | --date YYYY-MM-DD] [--force]
+```
+
+| 칸 | 옵션 | 본문 줄 |
+| --- | --- | --- |
+| 날것 배출 | `--dump` / `--dump-file` | `## 1. 날것 배출` 아래 `- ` 줄 |
+| 감정 트리거 | `--trigger` | `- [감정 트리거] …:` |
+| 주의력 방향 | `--attention` | `- [주의력 방향] …:` |
+| 내 안의 태클 | `--censor` | `- [내 안의 태클] …:` |
+| 사실 / 해석 / 처리 | `--fact` `--interp` `--action` | `- [사실] …:` `- [해석] …:` `- [처리] …:` |
+| 에너지 점수 | `--energy` | 프론트매터 `energy` |
+
+- 일간: `60-Journal/일간/YYYY-MM-DD.md`, 제목 = 날짜. 같은 날짜가 있으면 오류 (`--force` 로 덮어쓰기 — 합칠 때는 합친 본문을 `--body-file` 로).
+- 각 칸은 `- [칸 이름]` 줄로 읽는다. 질문 문구는 있어도 없어도 되고, 들여쓴 다음 줄은 ` / ` 로 이어 붙는다. 그래서 옵시디언에서 템플릿으로 직접 쓴 일간도 똑같이 모인다.
+- 주간: `60-Journal/주간/YYYY-Www.md` (ISO 주차, 월~일). 1~4번 점검 칸은 비어서 만들어지고, `<!-- 원자료:시작 -->` ~ `<!-- 원자료:끝 -->` 구역에 그 주 일간의 에너지 표·신호별 목록·사실과 해석·처리(행동/보류/빈칸 수)·날것·여러 날 겹친 낱말이 모인다.
+- 주간을 다시 돌리면 원자료 구역과 `- 기간:` `- 일간:` 줄만 다시 쓴다. 표시가 없으면 오류 (`--force` 는 손으로 채운 칸까지 지운다).
+- `index` 가 대시보드에 "📓 무의식 기록" (최근 일간 7개: 에너지·처리 / 주간 4개: 기록 일수·실험) 을 넣는다. 주제 지도에는 올라가지 않는다.
+- `check` 는 일간 `date` 형식과 제목 일치, `energy` 1~5, 주간 `week` 형식과 원자료 표시를 본다.
+- `new --type daily|weekly` 는 막혀 있다.
+
 ## topics / match — 주제 고르기
 
 ```bash
@@ -190,6 +218,7 @@ node tools/vault.mjs list --type question      # 열린 질문만
 node tools/vault.mjs list --type topic         # 주제 파일 목록 (요약은 topics 가 더 낫다)
 node tools/vault.mjs list --type inbox         # 미분류함
 node tools/vault.mjs list --type idea          # 시도해볼 것
+node tools/vault.mjs list --type daily         # 일간 기록 (weekly: 주간 점검)
 ```
 
 ## 프론트매터 스키마
@@ -197,7 +226,7 @@ node tools/vault.mjs list --type idea          # 시도해볼 것
 ```yaml
 ---
 title: 에이전트는 도구보다 판단이 병목이다   # 노트 제목 = 링크 대상
-type: note                                   # session|topic|note|question|inbox
+type: note                                   # session|topic|note|question|inbox|idea|daily|weekly
 topic: AI 에이전트                            # 어느 지도에 속하는가
 id: 20260809-1432
 created: 2026-08-09T14:32

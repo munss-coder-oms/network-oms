@@ -16,6 +16,8 @@
  *   node tools/vault.mjs topics | match --text "..." | search --q "..." | export --topic "주제"
  *   node tools/vault.mjs capture --type idea --title "해볼 것" [--kind content|idea] [--topic "주제"]
  *   node tools/vault.mjs stage --title "해볼 것" --to trying|done|dropped|want [--note "메모"]
+ *   node tools/vault.mjs journal daily [--date YYYY-MM-DD] [--energy 1~5] [--dump-file ...] [--trigger ...]
+ *   node tools/vault.mjs journal weekly [--week YYYY-Www | --date YYYY-MM-DD]
  *
  * 의존성 없음 (Node 20+ 표준 라이브러리만 사용).
  */
@@ -33,7 +35,12 @@ const TYPES = {
   question: { dir: '30-Questions', label: '열린질문', canvasColor: '2' },
   inbox: { dir: '00-Inbox', label: '미분류', canvasColor: '3' },
   idea: { dir: '50-Ideas', label: '시도해볼것', canvasColor: '1' },
+  daily: { dir: '60-Journal/일간', label: '일간기록', canvasColor: '5' },
+  weekly: { dir: '60-Journal/주간', label: '주간점검', canvasColor: '5' },
 };
+
+/** 주제 지도에 올라가지 않는 날짜 기반 기록. 파일명·제목이 날짜(일간)·ISO 주차(주간)다. */
+const JOURNAL_TYPES = ['daily', 'weekly'];
 
 /**
  * 시도해볼 것(idea) 전용 필드.
@@ -271,6 +278,7 @@ function targetPath(vaultDir, type, topic, title) {
 function cmdNew(vaultDir, args) {
   const type = String(args.type || 'note');
   if (!TYPES[type]) fail(`알 수 없는 --type: ${type} (가능: ${Object.keys(TYPES).join(', ')})`);
+  if (JOURNAL_TYPES.includes(type)) fail(`${type} 는 journal ${type} 로 만듭니다.`);
   const title = args.title;
   if (!title || title === true) fail('--title 은 필수입니다.');
 
@@ -831,6 +839,8 @@ function cmdIndex(vaultDir) {
   const closed = ideas.filter((n) => ['done', 'dropped'].includes(n.data.stage)).length;
   lines.push(`- 해봄·접음 ${closed}개는 지도에서 봅니다.`);
 
+  lines.push('', ...journalDashboard(notes));
+
   const inbox = notes.filter((n) => n.type === 'inbox');
   if (inbox.length) {
     lines.push('', '## 미분류 (주제 정해서 옮길 것)', '');
@@ -874,6 +884,8 @@ function cmdCheck(vaultDir) {
       if (!STAGES[note.data.stage]) problems.push(`${note.rel}: 알 수 없는 stage "${note.data.stage ?? ''}"`);
       if (!KINDS[note.data.kind]) problems.push(`${note.rel}: 알 수 없는 kind "${note.data.kind ?? ''}"`);
     }
+    if (note.type === 'daily') problems.push(...checkDaily(note));
+    if (note.type === 'weekly') problems.push(...checkWeekly(note));
     for (const parent of note.parents) {
       if (!titles.has(parent)) problems.push(`${note.rel}: 존재하지 않는 상위 노트 "${parent}"`);
     }
@@ -1240,6 +1252,421 @@ function cmdExport(vaultDir, args) {
   }
 }
 
+// ---------------------------------------------------------- cmd: journal
+
+/**
+ * 무의식 기록: 일간(5분) 배출·신호 기록과 주간(15분) 패턴 점검.
+ * 일간은 60-Journal/일간/YYYY-MM-DD.md, 주간은 60-Journal/주간/YYYY-Www.md (ISO 주차, 월~일).
+ * 주간 노트의 "원자료" 구역은 그 주의 일간 기록에서 자동으로 모으고, 위쪽 점검 칸은 사람이 채운다.
+ */
+const DAILY_SIGNALS = [
+  { key: 'trigger', label: '감정 트리거', prompt: '오늘 가장 거슬렸거나, 부러웠거나, 피하고 싶었던 순간' },
+  { key: 'attention', label: '주의력 방향', prompt: '누가 안 시켰는데 검색했거나, 시간 가는 줄 몰랐던 주제' },
+  { key: 'censor', label: '내 안의 태클', prompt: '위 생각 직후 머릿속에 자동 재생된 검열·포기 문장' },
+  { key: 'fact', label: '사실', prompt: '실제로 일어난 일 1줄' },
+  { key: 'interp', label: '해석', prompt: '내가 덧붙인 걱정·추측 1줄' },
+  { key: 'action', label: '처리', prompt: "내일 할 10분 이내 행동 1개 (없으면 '보류'라고 적고 종료)" },
+];
+const DUMP_HEADING = '## 1. 날것 배출';
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+const RAW_START = '<!-- 원자료:시작 · journal weekly 가 다시 쓰는 구역입니다. 이 아래는 손으로 고치지 마세요. -->';
+const RAW_END = '<!-- 원자료:끝 -->';
+const EXPERIMENT_PROMPT = '생각만 하던 것 중 30분 안에 직접 확인·실행해 볼 행동 1개';
+
+function parseDay(value) {
+  const s = String(value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const d = new Date(`${s}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s ? null : d;
+}
+const fmtDay = (d) => d.toISOString().slice(0, 10);
+const addDays = (d, n) => new Date(d.getTime() + n * 86400000);
+const weekday = (d) => WEEKDAYS[d.getUTCDay()];
+
+function isoWeek(d) {
+  const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const day = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((t - yearStart) / 86400000 + 1) / 7);
+  return `${t.getUTCFullYear()}-W${pad(week)}`;
+}
+
+function weekRange(week) {
+  const m = String(week).match(/^(\d{4})-W(\d{2})$/);
+  if (!m) return null;
+  const jan4 = new Date(Date.UTC(Number(m[1]), 0, 4));
+  const start = addDays(jan4, 1 - (jan4.getUTCDay() || 7) + (Number(m[2]) - 1) * 7);
+  if (isoWeek(start) !== week) return null;
+  return { start, end: addDays(start, 6) };
+}
+
+function argText(args, key) {
+  if (args[`${key}-file`] && args[`${key}-file`] !== true) return fs.readFileSync(String(args[`${key}-file`]), 'utf8').trim();
+  if (args[key] && args[key] !== true) return String(args[key]).replace(/\\n/g, '\n').trim();
+  return '';
+}
+
+/** 옵시디언에서 비워 둔 `energy:` 는 빈 목록으로 읽히므로 문자열로 맞춘다. */
+function energyOf(note) {
+  const e = note.data.energy;
+  return Array.isArray(e) ? '' : String(e ?? '').trim();
+}
+
+function energyBar(value) {
+  const n = Number(value);
+  return n >= 1 && n <= 5 ? `${'●'.repeat(n)}${'○'.repeat(5 - n)}` : '';
+}
+
+function dailyBody(date, fields) {
+  const dump = (fields.dump || '')
+    .split('\n')
+    .map((l) => l.trim().replace(/^[-*]\s*/, ''))
+    .filter(Boolean)
+    .map((l) => `- ${l}`);
+  const line = (key) => {
+    const sig = DAILY_SIGNALS.find((s) => s.key === key);
+    return `- [${sig.label}] ${sig.prompt}:${fields[key] ? ` ${fields[key]}` : ''}`;
+  };
+  return [
+    `# ${date} 일간 기록`,
+    '',
+    '> 생각 배출 및 신호 기록 (5분). 오늘 에너지 점수(1~5)는 위 속성 `energy` 에 적습니다.',
+    '',
+    '## 1. 날것 배출 (타이머 2분 / 백스페이스·논리 금지)',
+    '',
+    '> 머릿속을 맴도는 잡생각, 짜증, 막막함을 못생긴 문장 그대로 3~5줄 쏟아내기',
+    '',
+    ...(dump.length ? dump : ['- ']),
+    '',
+    '## 2. 무의식 신호 3칸 (2분)',
+    '',
+    line('trigger'),
+    line('attention'),
+    line('censor'),
+    '',
+    '## 3. 생각 과잉 차단 (1분)',
+    '',
+    line('fact'),
+    line('interp'),
+    line('action'),
+    '',
+  ].join('\n');
+}
+
+/** 일간 본문에서 날것 배출 줄과 신호 6칸을 뽑는다. 질문 문구는 있어도 없어도 된다. */
+function parseDaily(body) {
+  const out = { dump: [] };
+  let inDump = false;
+  let current = null;
+  for (const line of body.split('\n')) {
+    if (/^#{1,6}\s/.test(line)) {
+      inDump = line.startsWith(DUMP_HEADING);
+      current = null;
+      continue;
+    }
+    const m = line.match(/^\s*[-*]\s*\[([^\]]+)\]\s*(.*)$/);
+    const sig = m && DAILY_SIGNALS.find((s) => s.label === m[1].trim());
+    if (sig) {
+      let rest = m[2].trim();
+      if (rest.startsWith(sig.prompt)) rest = rest.slice(sig.prompt.length);
+      out[sig.key] = rest.replace(/^\s*[:：]\s*/, '').trim();
+      current = sig.key;
+      continue;
+    }
+    if (current && /^\s+\S/.test(line)) {
+      const extra = line.trim().replace(/^[-*]\s+/, '');
+      out[current] = [out[current], extra].filter(Boolean).join(' / ');
+      continue;
+    }
+    current = null;
+    if (inDump) {
+      const t = line.trim();
+      if (!t || t.startsWith('>')) continue;
+      const item = t.replace(/^[-*]\s*/, '').trim();
+      if (item) out.dump.push(item);
+    }
+  }
+  return out;
+}
+
+function journalDaily(vaultDir, args) {
+  const date = args.date && args.date !== true ? String(args.date) : stamp().date;
+  const day = parseDay(date);
+  if (!day) fail(`--date 는 YYYY-MM-DD 여야 합니다: ${date}`);
+  let energy = '';
+  if (args.energy !== undefined && args.energy !== true) {
+    energy = String(args.energy);
+    if (!/^[1-5]$/.test(energy)) fail('--energy 는 1~5 사이 정수여야 합니다.');
+  }
+
+  const file = path.join(vaultDir, TYPES.daily.dir, `${date}.md`);
+  if (fs.existsSync(file) && !args.force) {
+    fail(`이미 있습니다: ${file}\n  내용을 합치려면 파일을 읽고 합친 본문을 --body-file 로 넘기며 --force 를 붙이세요.`);
+  }
+  const old = fs.existsSync(file) ? parseFrontmatter(fs.readFileSync(file, 'utf8')).data : {};
+
+  let body;
+  if (args['body-file'] && args['body-file'] !== true) {
+    body = fs.readFileSync(String(args['body-file']), 'utf8');
+  } else {
+    const fields = { dump: argText(args, 'dump') };
+    for (const sig of DAILY_SIGNALS) fields[sig.key] = argText(args, sig.key).replace(/\n+/g, ' / ');
+    body = dailyBody(date, fields);
+  }
+
+  const now = stamp();
+  const data = {
+    title: date,
+    type: 'daily',
+    date,
+    week: isoWeek(day),
+    energy: energy || (Array.isArray(old.energy) ? '' : old.energy) || '',
+    id: old.id || now.id,
+    created: old.created || now.datetime,
+    updated: now.datetime,
+    tags: splitList(args.tags).length ? splitList(args.tags) : asArray(old.tags),
+    session: args.session && args.session !== true ? String(args.session) : (old.session || ''),
+  };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  saveNote({ file, data, body });
+
+  const parsed = parseDaily(body);
+  const empty = [
+    ...(parsed.dump.length ? [] : ['날것 배출']),
+    ...DAILY_SIGNALS.filter((s) => !parsed[s.key]).map((s) => s.label),
+    ...(data.energy ? [] : ['에너지 점수']),
+  ];
+  process.stdout.write(`${path.relative(process.cwd(), file)}\n`);
+  if (empty.length) process.stdout.write(`비어 있음: ${empty.join(', ')}\n`);
+}
+
+const PARTICLE = /(에서|에게|한테|으로|까지|부터|이랑|하고|처럼|보다|은|는|이|가|을|를|에|의|로|와|과|도|만|랑)$/u;
+const STOPWORDS = new Set(['오늘', '내일', '어제', '그냥', '너무', '진짜', '정말', '생각', '내가', '나는', '그리고', '근데', '그래서', '이거', '그거', '뭔가', '하는', '했다', '한다', '있다', '없다', '같다', '같은', '것', '보류', '없음', '좀', '더', '안', '못']);
+
+/** 여러 날에 걸쳐 나온 낱말. 형태소 분석 없이 조사만 떼는 거친 기준이라 참고용이다. */
+function repeatedWords(days) {
+  const seen = new Map();
+  for (const { date, parsed } of days) {
+    const text = [...parsed.dump, ...DAILY_SIGNALS.map((s) => parsed[s.key] || '')].join(' ');
+    const words = new Set();
+    for (let w of text.normalize('NFC').split(/[^\p{L}\p{N}]+/u)) {
+      if (w.length > 2) w = w.replace(PARTICLE, '');
+      if (w.length >= 2 && !STOPWORDS.has(w)) words.add(w.toLowerCase());
+    }
+    for (const w of words) seen.set(w, [...(seen.get(w) || []), date]);
+  }
+  return [...seen.entries()]
+    .filter(([, dates]) => dates.length >= 2)
+    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+    .slice(0, 12);
+}
+
+function weeklyRaw(range, dailies) {
+  const byDate = new Map(dailies.map((n) => [n.data.date, n]));
+  const days = dailies.map((n) => ({ date: n.data.date, note: n, parsed: parseDaily(n.body) }));
+  const lines = [RAW_START, '## 원자료 (일간 기록 자동 모음)', '', '### 에너지', '', '| 날짜 | 점수 | |', '| --- | --- | --- |'];
+  const scores = [];
+  for (let i = 0; i < 7; i += 1) {
+    const d = addDays(range.start, i);
+    const date = fmtDay(d);
+    const note = byDate.get(date);
+    if (!note) {
+      lines.push(`| ${date} (${weekday(d)}) | - | 기록 없음 |`);
+      continue;
+    }
+    const e = energyOf(note);
+    if (/^[1-5]$/.test(e)) scores.push({ date, e: Number(e) });
+    lines.push(`| [[${date}]] (${weekday(d)}) | ${e || '-'} | ${energyBar(e)} |`);
+  }
+  lines.push('');
+  if (scores.length) {
+    const avg = scores.reduce((sum, s) => sum + s.e, 0) / scores.length;
+    const hi = scores.reduce((a, b) => (b.e > a.e ? b : a));
+    const lo = scores.reduce((a, b) => (b.e < a.e ? b : a));
+    lines.push(`- 평균 ${avg.toFixed(1)} · 가장 높은 날 [[${hi.date}]] ${hi.e} · 가장 낮은 날 [[${lo.date}]] ${lo.e}`, '');
+  }
+
+  const section = (heading, pick) => {
+    lines.push(`### ${heading}`, '');
+    const rows = days.flatMap((d) => pick(d)).filter(Boolean);
+    lines.push(...(rows.length ? rows : ['- (없음)']), '');
+  };
+  for (const key of ['trigger', 'attention', 'censor']) {
+    const sig = DAILY_SIGNALS.find((s) => s.key === key);
+    section(sig.label, (d) => (d.parsed[key] ? `- [[${d.date}]] ${d.parsed[key]}` : null));
+  }
+  section('사실과 해석', (d) => (d.parsed.fact || d.parsed.interp
+    ? `- [[${d.date}]] 사실: ${d.parsed.fact || '-'} → 해석: ${d.parsed.interp || '-'}`
+    : null));
+  section('처리 (내일 할 10분 행동)', (d) => (d.parsed.action ? `- [[${d.date}]] ${d.parsed.action}` : null));
+  const held = days.filter((d) => /^보류/.test(d.parsed.action || '')).length;
+  const acted = days.filter((d) => d.parsed.action && !/^보류/.test(d.parsed.action)).length;
+  lines.splice(lines.length - 1, 0, `- 행동 ${acted}개 · 보류 ${held}개 · 빈칸 ${days.length - acted - held}개`);
+  section('날것 배출', (d) => d.parsed.dump.map((l) => `- [[${d.date}]] ${l}`));
+
+  lines.push('### 여러 날 겹친 낱말 (참고)', '', '> 조사만 떼고 글자로 센 거친 기준입니다. 패턴 판단은 위 원자료를 읽고 합니다.', '');
+  const words = repeatedWords(days);
+  lines.push(...(words.length
+    ? words.map(([w, dates]) => `- ${w} (${dates.length}일): ${dates.map((d) => `[[${d}]]`).join(' · ')}`)
+    : ['- (없음)']), '');
+  lines.push(RAW_END);
+  return lines.join('\n');
+}
+
+function weeklyHead(range, dailies) {
+  const links = dailies.length ? dailies.map((n) => `[[${n.data.date}]]`).join(' · ') : '(없음)';
+  return {
+    period: `- 기간: ${fmtDay(range.start)} ~ ${fmtDay(range.end)} (기록 일수: ${dailies.length} / 7일)`,
+    links: `- 일간: ${links}`,
+  };
+}
+
+function weeklyBody(week, range, dailies) {
+  const head = weeklyHead(range, dailies);
+  return [
+    `# ${week} 주간 점검`,
+    '',
+    '> 패턴 추출 및 방향 점검 (15분). 맨 아래 원자료를 훑고 겹치는 것만 위에 적습니다.',
+    '',
+    head.period,
+    head.links,
+    '',
+    '## 1. 반복 패턴 Top 3 (7일 치를 훑고 겹치는 것만 기록)',
+    '',
+    '- 반복된 감정·짜증·부러움:',
+    '- 반복된 관심 주제·검색어:',
+    '- 반복된 내 안의 태클(자기 검열 패턴):',
+    '',
+    '## 2. 에너지 지도 (병목 버틸 분야 판별용)',
+    '',
+    '- 나를 덜 지치게 하거나 충전시킨 활동:',
+    '- 유독 빠르게 방전시킨 활동 (사업에서 피해야 할 구조):',
+    '',
+    '## 3. 사업·수요 연결 단서 (억지로 안 채워도 됨)',
+    '',
+    "- 이번 주 기록 중 '남들도 귀찮아하거나 돈 내고 해결하고 싶어 할 문제'가 있는가?:",
+    '',
+    '## 4. 다음 주 초소형 실험 1개',
+    '',
+    `- ${EXPERIMENT_PROMPT}:`,
+    '',
+    weeklyRaw(range, dailies),
+    '',
+  ].join('\n');
+}
+
+function journalWeekly(vaultDir, args) {
+  let week = args.week && args.week !== true ? String(args.week) : '';
+  if (!week) {
+    const date = args.date && args.date !== true ? String(args.date) : stamp().date;
+    const day = parseDay(date);
+    if (!day) fail(`--date 는 YYYY-MM-DD 여야 합니다: ${date}`);
+    week = isoWeek(day);
+  }
+  const range = weekRange(week);
+  if (!range) fail(`--week 는 YYYY-Www (ISO 주차) 여야 합니다: ${week}`);
+
+  const from = fmtDay(range.start);
+  const to = fmtDay(range.end);
+  const dailies = loadNotes(vaultDir)
+    .filter((n) => n.type === 'daily' && n.data.date >= from && n.data.date <= to)
+    .sort((a, b) => String(a.data.date).localeCompare(String(b.data.date)));
+
+  const file = path.join(vaultDir, TYPES.weekly.dir, `${week}.md`);
+  const now = stamp();
+  let data;
+  let body;
+  if (fs.existsSync(file) && !args.force) {
+    // 사람이 채운 위쪽 칸은 두고, 기간 줄·일간 링크·원자료 구역만 다시 쓴다.
+    const parsed = parseFrontmatter(fs.readFileSync(file, 'utf8'));
+    const s = parsed.body.indexOf(RAW_START);
+    const e = parsed.body.indexOf(RAW_END);
+    if (s === -1 || e === -1 || e < s) fail(`${file} 에 원자료 구역 표시가 없습니다. 통째로 다시 만들려면 --force (손으로 채운 칸이 지워집니다).`);
+    const head = weeklyHead(range, dailies);
+    body = `${parsed.body.slice(0, s)}${weeklyRaw(range, dailies)}${parsed.body.slice(e + RAW_END.length)}`
+      .replace(/^- 기간: .*$/m, head.period)
+      .replace(/^- 일간: .*$/m, head.links);
+    data = { ...parsed.data, week, start: from, end: to, days: String(dailies.length), updated: now.datetime };
+  } else {
+    body = weeklyBody(week, range, dailies);
+    data = {
+      title: week,
+      type: 'weekly',
+      week,
+      start: from,
+      end: to,
+      days: String(dailies.length),
+      id: now.id,
+      created: now.datetime,
+      updated: now.datetime,
+    };
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  saveNote({ file, data, body });
+  process.stdout.write(`${path.relative(process.cwd(), file)} (기록 ${dailies.length} / 7일)\n`);
+}
+
+function cmdJournal(vaultDir, args) {
+  const sub = args._[0];
+  if (sub === 'daily') return journalDaily(vaultDir, args);
+  if (sub === 'weekly') return journalWeekly(vaultDir, args);
+  return fail('journal daily 또는 journal weekly 를 쓰세요.');
+}
+
+function checkDaily(note) {
+  const out = [];
+  const day = parseDay(note.data.date || '');
+  if (!day) out.push(`${note.rel}: date 가 YYYY-MM-DD 가 아님 "${note.data.date ?? ''}"`);
+  else if (note.title !== note.data.date) out.push(`${note.rel}: title 과 date 가 다름`);
+  const e = energyOf(note);
+  if (e && !/^[1-5]$/.test(e)) {
+    out.push(`${note.rel}: energy 는 1~5 여야 함 "${e}"`);
+  }
+  return out;
+}
+
+function checkWeekly(note) {
+  const out = [];
+  if (!weekRange(note.data.week || '')) out.push(`${note.rel}: week 가 YYYY-Www 가 아님 "${note.data.week ?? ''}"`);
+  if (!note.body.includes(RAW_START) || !note.body.includes(RAW_END)) out.push(`${note.rel}: 원자료 구역 표시가 없음`);
+  return out;
+}
+
+/** 대시보드의 무의식 기록 섹션. */
+function journalDashboard(notes) {
+  const dailies = notes
+    .filter((n) => n.type === 'daily')
+    .sort((a, b) => String(b.data.date).localeCompare(String(a.data.date)));
+  const weeklies = notes
+    .filter((n) => n.type === 'weekly')
+    .sort((a, b) => String(b.data.week).localeCompare(String(a.data.week)));
+  const lines = [
+    '## 📓 무의식 기록',
+    '',
+    `> 일간 5분 · 주간 15분. \`60-Journal/\` · 일간 ${dailies.length}개 · 주간 ${weeklies.length}개`,
+    '',
+    '### 최근 일간',
+    '',
+  ];
+  if (dailies.length === 0) lines.push('- (없음)');
+  for (const n of dailies.slice(0, 7)) {
+    const day = parseDay(n.data.date);
+    const p = parseDaily(n.body);
+    const e = energyOf(n) ? ` ${energyBar(energyOf(n))} ${energyOf(n)}` : '';
+    const act = p.action ? ` · 처리: ${p.action}` : '';
+    lines.push(`- [[${n.title}]] (${day ? weekday(day) : '?'})${e}${act}`);
+  }
+  lines.push('', '### 주간 점검', '');
+  if (weeklies.length === 0) lines.push('- (없음)');
+  for (const n of weeklies.slice(0, 4)) {
+    const m = n.body.match(new RegExp(`^- ${EXPERIMENT_PROMPT}:[ \\t]*(.*)$`, 'm'));
+    const exp = m && m[1].trim() ? ` · 실험: ${m[1].trim()}` : '';
+    lines.push(`- [[${n.title}]] ${n.data.start || ''} ~ ${n.data.end || ''} · 기록 ${n.data.days || 0}일${exp}`);
+  }
+  return lines;
+}
+
 // ---------------------------------------------------------------- entry
 
 function fail(message) {
@@ -1261,6 +1688,8 @@ function usage() {
   new     노트 생성   --type session|topic|note|question|inbox|idea --title "..." [--topic --parent --alias --tags --status --confidence --summary --notion --session --body --body-file --force]
   link    관계 추가   --from "자식" --to "부모"
   canvas  마인드맵    [--topic "주제"] [--path-prefix "vault/"]
+  journal 무의식 기록 daily [--date YYYY-MM-DD --energy 1~5 --dump-file --trigger --attention --censor --fact --interp --action --body-file --force]
+                     weekly [--week YYYY-Www | --date YYYY-MM-DD]  7일 치 원자료를 모아 주간 점검 노트를 만들거나 원자료만 갱신
   index   대시보드 재생성
   check   프론트매터/링크 검증
   list    노트 목록   [--topic] [--type]
@@ -1290,6 +1719,7 @@ function main() {
     case 'search': return cmdSearch(vaultDir, args);
     case 'export': return cmdExport(vaultDir, args);
     case 'stage': return cmdStage(vaultDir, args);
+    case 'journal': return cmdJournal(vaultDir, args);
     default: return fail(`알 수 없는 명령: ${command}`);
   }
 }
